@@ -15,7 +15,8 @@ import {
   translate,
 } from '../skeleton/model';
 import { POSITIONS, type PositionId } from '../skeleton/poses';
-import { HEAD_R, headCenter } from '../skeleton/avatar';
+import { HEAD_R, headCenter, lowestDrawn } from '../skeleton/avatar';
+import { GROUND_Y, fitView, grounded, separateBodies } from '../skeleton/contact';
 import { type Arrow, type Frame, type Grip, swapFighters } from '../skeleton/shapes';
 
 // Herramientas para describir los pasos de una técnica como variaciones de una
@@ -212,8 +213,11 @@ function finish(poses: Frame['poses'], spec: StepBody): Frame {
   // Separar las cabezas mueve el cuello: los agarres que van a la cabeza o al
   // cuello del otro se vuelven a colocar.
   if (separateHeads(poses)) applyReaches(poses, reaches);
+  // Cuerpos que se atraviesan o se hunden en el tatami: se separan y se apoyan,
+  // y las manos y pies vuelven a sus agarres.
+  if (separateBodies(poses)) applyReaches(poses, reaches);
   // Rodillas hacia atrás, con los pies donde estaban (los agarres de pie siguen).
-  poses.forEach((p, i) => (poses[i] = naturalKnees(p)));
+  poses.forEach((p, i) => (poses[i] = grounded(naturalKnees(p))));
   const grips: Grip[] = (spec.grips ?? []).map(([fighter, joint, label]) => ({ fighter, joint, label }));
   const arrows: Arrow[] = (spec.arrows ?? []).map((a) => ({
     from: resolve(a.from, poses),
@@ -277,7 +281,7 @@ export type Tweens = Record<number, Inserted | Inserted[]>;
  */
 export function buildSteps(steps: StepSpec[], tweens: Tweens = {}): Frame[] {
   const frames = steps.map(buildStep);
-  return smooth(
+  return fitFrames(smooth(
     frames.flatMap((frame, n) => {
       const next = frames[n + 1];
       const raw = tweens[n + 1];
@@ -295,7 +299,22 @@ export function buildSteps(steps: StepSpec[], tweens: Tweens = {}): Frame[] {
       );
       return [frame, ...extra];
     }),
-  );
+  ));
+}
+
+/** Ningún dibujo se sale del visor: se desplaza entero (flechas incluidas). */
+function fitFrames(frames: Frame[]): Frame[] {
+  return frames.map((frame) => {
+    const poses = fitView(frame.poses) as Frame['poses'];
+    const dx = poses[0].x - frame.poses[0].x;
+    if (!dx) return frame;
+    const arrows = frame.arrows?.map((a) => ({
+      ...a,
+      from: { x: a.from.x + dx, y: a.from.y },
+      to: { x: a.to.x + dx, y: a.to.y },
+    }));
+    return { ...frame, poses, arrows };
+  });
 }
 
 /** Desplazamiento medio (px) de las articulaciones entre dos fotogramas. */
@@ -386,8 +405,26 @@ function smooth(frames: Frame[]): Frame[] {
       noHigher(onGround(spinLerp(p, next.poses[i]!, 0.5, spins[i]!)), p, next.poses[i]!),
     );
     if (poses.some((p) => p === null)) return [frame];
+    // Quien está apoyado en el suelo en los dos dibujos no flota en el de paso.
+    poses.forEach((p, i) => {
+      const touching = (q: Pose) => lowestDrawn(q) > GROUND_Y - 4;
+      if (touching(frame.poses[i]!) && touching(next.poses[i]!)) poses[i] = translate(p!, 0, GROUND_Y - lowestDrawn(p!));
+    });
     separateHeads(poses as Pose[]);
-    poses.forEach((p, i) => (poses[i] = naturalKnees(p!)));
+    separateBodies(poses as Pose[]);
+    poses.forEach((p, i) => (poses[i] = grounded(naturalKnees(p!))));
+    // Si para no atravesarse alguien acaba flotando, la mezcla no es un paso real.
+    const floats = poses.some((p, i) => {
+      const touching = (q: Pose) => lowestDrawn(q) > GROUND_Y - 4;
+      return touching(frame.poses[i]!) && touching(next.poses[i]!) && !touching(p!);
+    });
+    if (floats) return [frame];
+    // Tampoco si alguien queda cabeza abajo sin estarlo en ninguno de los dos.
+    const upright = (q: Pose) => {
+      const j = solve(q);
+      return j.head.y < j.pelvis.y + 20;
+    };
+    if (poses.some((p, i) => upright(frame.poses[i]!) && upright(next.poses[i]!) && !upright(p!))) return [frame];
     const grips = (frame.grips ?? []).filter((g) =>
       next.grips?.some((h) => h.fighter === g.fighter && h.joint === g.joint),
     );

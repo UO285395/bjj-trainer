@@ -1,3 +1,4 @@
+import { separateBodies } from './contact';
 import { type Bone, type Pose, type Side, mirrorPose, naturalKnees } from './model';
 import type { Frame } from './shapes';
 
@@ -161,13 +162,13 @@ const RAW_POSITIONS = {
   mount: {
     caption: 'Montada',
     poses: [
-      kneelingLeft(170, 164, {
+      kneelingLeft(172, 150, {
         spine: -95,
         neck: -100,
-        thighL: 150,
-        shinL: 5,
-        thighR: 145,
-        shinR: 5,
+        thighL: 122,
+        shinL: 8,
+        thighR: 116,
+        shinR: 8,
         upperArmL: 105,
         forearmL: 110,
         upperArmR: 100,
@@ -354,12 +355,16 @@ const RAW_POSITIONS = {
   },
 } satisfies Record<string, Frame>;
 
-/** Posiciones base, con las rodillas siempre dobladas hacia atrás. */
+/**
+ * Posiciones base, con las rodillas siempre dobladas hacia atrás, apoyadas en
+ * el tatami y sin cuerpos que se atraviesen.
+ */
 export const POSITIONS = Object.fromEntries(
-  Object.entries(RAW_POSITIONS).map(([id, frame]) => [
-    id,
-    { ...frame, poses: frame.poses.map(naturalKnees) as Frame['poses'] },
-  ]),
+  Object.entries(RAW_POSITIONS).map(([id, frame]) => {
+    const poses = frame.poses.map(naturalKnees);
+    separateBodies(poses);
+    return [id, { ...frame, poses: poses as Frame['poses'] }];
+  }),
 ) as typeof RAW_POSITIONS;
 
 export type PositionId = keyof typeof POSITIONS;

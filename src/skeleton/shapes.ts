@@ -1,4 +1,5 @@
-import { type Joint, type Point, type Pose, solve } from './model';
+import { type Joint, type Point, type Pose, solve, translate } from './model';
+import { liftToGround, separationOffsets } from './contact';
 import { blendPose, holdGrips, orbitPair } from './motion';
 
 import { type Part, FIGHTER_COLORS, poseParts, sortParts } from './avatar';
@@ -55,14 +56,52 @@ export function swapFighters(frame: Frame): Frame {
  */
 export function lerpFrame(a: Frame, b: Frame, t: number, prev?: Frame, next?: Frame): Frame {
   if (a.poses.length !== b.poses.length) return t < 0.5 ? a : b;
+  const raw = rawBlend(a, b, t, prev, next);
+  // A mitad de camino tampoco se atraviesan ni se hunden en el tatami. El
+  // apartado se calcula en unos pocos puntos del tramo y se interpola, para
+  // que el movimiento siga siendo suave.
+  const keys = offsetKeys(a, b, prev, next);
+  const orbited = raw.map((p, i) => {
+    const k = keys.map((o) => o[i]!);
+    const u = t * (k.length - 1);
+    const s = Math.min(k.length - 2, Math.floor(u));
+    const f = u - s;
+    const at = (n: number) => k[Math.max(0, Math.min(k.length - 1, n))]!;
+    const x = catmull(at(s - 1).x, at(s).x, at(s + 1).x, at(s + 2).x, f);
+    const y = catmull(at(s - 1).y, at(s).y, at(s + 1).y, at(s + 2).y, f);
+    return liftToGround(translate(p, x, y));
+  });
+  const poses = holdGrips(orbited, a.poses, b.poses, a.grips, b.grips, t) as Frame['poses'];
+  const near = t < 0.5 ? a : b;
+  return { poses, arrows: near.arrows, grips: near.grips, caption: near.caption };
+}
+
+function rawBlend(a: Frame, b: Frame, t: number, prev?: Frame, next?: Frame): Pose[] {
   const same = (f: Frame | undefined) => (f && f.poses.length === a.poses.length ? f : undefined);
   const blended = a.poses.map((p, i) =>
     blendPose(same(prev)?.poses[i], p, b.poses[i]!, same(next)?.poses[i], t),
   );
-  const orbited = orbitPair(blended, a.poses, b.poses, t);
-  const poses = holdGrips(orbited, a.poses, b.poses, a.grips, b.grips, t) as Frame['poses'];
-  const near = t < 0.5 ? a : b;
-  return { poses, arrows: near.arrows, grips: near.grips, caption: near.caption };
+  return orbitPair(blended, a.poses, b.poses, t);
+}
+
+const catmull = (p0: number, p1: number, p2: number, p3: number, t: number) =>
+  0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+
+const OFFSET_SAMPLES = 6;
+const offsetCache = new WeakMap<Frame, WeakMap<Frame, Point[][]>>();
+
+/** Apartado de cada luchador en puntos repartidos del tramo a→b (0 en los extremos). */
+function offsetKeys(a: Frame, b: Frame, prev?: Frame, next?: Frame): Point[][] {
+  let byB = offsetCache.get(a);
+  if (!byB) offsetCache.set(a, (byB = new WeakMap()));
+  const hit = byB.get(b);
+  if (hit) return hit;
+  const keys = Array.from({ length: OFFSET_SAMPLES + 1 }, (_, n) => {
+    if (n === 0 || n === OFFSET_SAMPLES) return a.poses.map(() => ({ x: 0, y: 0 }));
+    return separationOffsets(rawBlend(a, b, n / OFFSET_SAMPLES, prev, next));
+  });
+  byB.set(b, keys);
+  return keys;
 }
 
 /** Fotograma en la posición `u` de la secuencia (1.5 = a medio camino entre el paso 2 y el 3). */

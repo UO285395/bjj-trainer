@@ -33,6 +33,8 @@ export const FIGHTER_COLORS: Palette[] = [
 ];
 
 export const HEAD_R = 17;
+/** Línea del tatami en el visor. */
+export const MAT_Y = 200;
 const HAND_R = 6.8;
 const FOOT_SCALE = 1.2;
 const THICK = 1.3;
@@ -179,6 +181,50 @@ export function headCenter(j: Record<'neck' | 'head', Point>): Point {
   return add(j.head, unit(sub(j.head, j.neck)), HEAD_R - 9);
 }
 
+/** Contorno del pie (talón, planta y dedos) en coordenadas de pantalla. */
+const FOOT_OUTLINE: [number, number][] = [[-2.5, -6], [-4.2, -1], [-4.6, 1.8], [-3, 3.6], [4, 3.8], [10, 3.6], [12.6, 2.6], [12.8, 0.8], [10, -0.8], [4.5, -2.2], [3, -6]];
+function footOutline(knee: V, foot: V, s: number): V[] {
+  const shin = unit(sub(foot, knee));
+  const toe = { x: shin.y * s, y: -shin.x * s };
+  return FOOT_OUTLINE.map(([a, b]) => add(add(foot, toe, a * FOOT_SCALE), shin, b * FOOT_SCALE));
+}
+
+/**
+ * Punto más bajo (y) de la figura tal como se dibuja: cada articulación con el
+ * grosor de su pieza, y el pie con su contorno real. Sirve para apoyarla en el
+ * tatami sin que nada se hunda.
+ */
+export function lowestDrawn(pose: Pose): number {
+  const j = solve(pose);
+  const s = pose.far === 'L' ? 1 : -1;
+  const up = unit(sub(j.neck, j.pelvis));
+  let low = -Infinity;
+  const at = (p: V, r: number) => (low = Math.max(low, p.y + r));
+  at(add(j.pelvis, up, -11), 15.6);
+  at(j.pelvis, 15.6);
+  at(lerp(j.pelvis, j.neck, 0.5), 15.6);
+  at(lerp(j.pelvis, j.neck, 0.9), 14.3);
+  at(j.neck, 9);
+  at(headCenter(j), HEAD_R * 1.22);
+  for (const side of ['L', 'R'] as const) {
+    at(j[`shoulder${side}`], 7.8);
+    at(j[`elbow${side}`], 7.8);
+    const fore = unit(sub(j[`hand${side}`], j[`elbow${side}`]));
+    at(add(j[`hand${side}`], fore, -HAND_R * 0.3), HAND_R);
+    at(add(j[`hand${side}`], fore, HAND_R * 0.75), HAND_R);
+    at(lerp(j.pelvis, j[`hip${side}`], 0.4), 13);
+    at(j[`knee${side}`], 9.1);
+    at(lerp(j[`knee${side}`], j[`foot${side}`], 0.84), 9.1);
+    for (const p of footOutline(j[`knee${side}`], j[`foot${side}`], s)) at(p, 0);
+  }
+  return low;
+}
+
+/** Sombra proyectada: desplazamiento hacia abajo a la derecha (luz arriba a la izquierda). */
+const CAST = { x: 1.3, y: 2, opacity: 0.24 };
+const shift = (d: string, dx: number, dy: number) =>
+  d.replace(/(-?[\d.]+),(-?[\d.]+)/g, (_, x: string, y: string) => `${f(Number(x) + dx)},${f(Number(y) + dy)}`);
+
 const DEFAULT_LAYER = { far: 0, torso: 1, near: 2 };
 
 export function poseParts(pose: Pose, palette: Palette, fighter: number): Part[] {
@@ -198,10 +244,17 @@ export function poseParts(pose: Pose, palette: Palette, fighter: number): Part[]
   const put = (key: string, d: string, fill: string, z: number, extra: Partial<Part> = {}) =>
     parts.push({ key: `${id}-${key}`, d, fill, stroke: lineOf(fill), width: 0.8, z, fighter, ...extra });
   const flat = { stroke: 'none', width: 0 };
+  /**
+   * Sombra que la pieza proyecta sobre lo que tiene detrás (su propio cuerpo o
+   * el compañero): separa las piezas que se pisan sin necesidad de contorno.
+   */
+  const cast = (key: string, d: string, z: number) =>
+    put(`${key}C`, shift(d, CAST.x, CAST.y), '#000000', z - 0.0004, { ...flat, opacity: CAST.opacity });
 
   /** Pieza con su sombra suave en la espalda, recortada a la propia pieza. */
   const shaded = (key: string, S: Sample[], front: (t: V) => V, fr: Width, bk: Width, color: string, z: number, caps: Caps) => {
     const d = band(S, front, fr, (u) => -bk(u), 0, 1, caps);
+    cast(key, d, z);
     put(key, d, color, z);
     put(`${key}S`, band(S, front, (u) => -bk(u) * 0.1, (u) => -bk(u) - 2), shadeOf(color), z + 0.001, {
       ...flat,
@@ -222,22 +275,17 @@ export function poseParts(pose: Pose, palette: Palette, fighter: number): Part[]
     const knee = j[`knee${side}`];
     const foot = j[`foot${side}`];
     const ankle = lerp(knee, foot, 0.84);
-    const shin = unit(sub(foot, knee));
-    const toe = down(shin);
-    const F = (a: number, b: number) => add(add(foot, toe, a * FOOT_SCALE), shin, b * FOOT_SCALE);
-    put(
-      `foot${side}`,
-      path([F(-2.5, -6), F(-4.2, -1), F(-4.6, 1.8), F(-3, 3.6), F(4, 3.8), F(10, 3.6), F(12.6, 2.6), F(12.8, 0.8), F(10, -0.8), F(4.5, -2.2), F(3, -6)]),
-      skin,
-      lz - 0.03,
-    );
+    put(`foot${side}`, path(footOutline(knee, foot, s)), skin, lz - 0.03);
     put(`shin${side}`, band(sampleChain([lerp(knee, foot, 0.6), foot], 4, true), down, () => 3.4, () => -3.6), skin, lz - 0.031);
     const SL = sampleChain([hip, lerp(hip, knee, 0.5), knee, lerp(knee, ankle, 0.45), ankle], SAMPLES);
     const legFront = thick(pw([0, 9], [0.3, 7.5], [1, 7]));
     const legBack = thick(pw([0, 10], [0.3, 7.5], [1, 7]));
     // Sin contorno: la pierna sale de debajo de la chaqueta.
     const legD = band(SL, down, legFront, (u) => -legBack(u), 0, 1, 'end');
+    cast(`leg${side}`, legD, lz);
     put(`leg${side}`, legD, gi, lz, flat);
+    // Bajo del pantalón, algo más claro: marca dónde acaba la pierna.
+    put(`cuff${side}`, band(SL, down, (u) => legFront(u) - 0.2, (u) => -legBack(u) + 0.2, 0.9, 0.985), mix(gi, '#FFFFFF', 0.14), lz + 0.002, flat);
     put(`leg${side}S`, band(SL, down, (u) => -legBack(u) * 0.1, (u) => -legBack(u) - 2, 0.1, 1), shadeOf(gi), lz + 0.001, {
       ...flat,
       opacity: 0.35,
@@ -266,6 +314,7 @@ export function poseParts(pose: Pose, palette: Palette, fighter: number): Part[]
     put(`wrist${side}`, band(sampleChain([wrist, hand], 2, true), down, () => 3, () => -3), skin, az - 0.02);
     const SA = sampleChain([shoulder, lerp(shoulder, elbow, 0.5), elbow, lerp(elbow, wrist, 0.5), wrist], SAMPLES);
     shaded(`arm${side}`, SA, down, thick(() => 6), thick(() => 6), gi, az, 'both');
+    put(`sleeve${side}`, band(SA, down, () => 6 * THICK - 0.3, () => -6 * THICK + 0.3, 0.88, 0.95), mix(gi, '#FFFFFF', 0.14), az + 0.002, flat);
   }
 
   // Tronco: chaqueta con faldón, solapa y cinturón anudado delante.
@@ -299,6 +348,8 @@ export function poseParts(pose: Pose, palette: Palette, fighter: number): Part[]
   const hang = unit(add({ x: 0, y: 1 }, up, -0.6));
   [-0.35, 0.35].forEach((dx, i) => {
     const tail = add(add(knot, hang, 10), chest, dx * 6 + 1.5);
+    // Las puntas cuelgan: si el luchador está tumbado, descansan en el tatami.
+    tail.y = Math.min(tail.y, Math.max(knot.y, MAT_Y - 2));
     put(`tail${i}`, band(sampleChain([knot, tail], 2, true), down, () => 1.7, () => -1.7, 0, 1, 'both'), palette.belt, tz + 0.007, { width: 0.5 });
   });
   put('knot', circle(knot, 3), palette.belt, tz + 0.008, { width: 0.5 });
@@ -321,6 +372,7 @@ export function poseParts(pose: Pose, palette: Palette, fighter: number): Part[]
     }
     skull.push(H(a, b));
   }
+  cast('head', circle(c, HEAD_R * 1.08), hz);
   put('head', path(skull), palette.skin, hz);
   const hair: V[] = [];
   for (let k = 0; k <= 20; k++) {
@@ -332,6 +384,7 @@ export function poseParts(pose: Pose, palette: Palette, fighter: number): Part[]
   put('hair', path(hair), palette.hair, hz + 0.005);
   put('eyeW', circle(H(0.5, 0.12), HEAD_R * 0.26), '#FFFFFF', hz + 0.01);
   put('eyeP', circle(H(0.61, 0.1), HEAD_R * 0.13), '#15120E', hz + 0.012, flat);
+  put('mouth', path([H(0.5, -0.44), H(0.82, -0.36), H(0.8, -0.3), H(0.52, -0.37)]), mix(palette.skin, '#5A2A1A', 0.6), hz + 0.013, flat);
   put('brow', path([H(0.25, 0.42), H(0.78, 0.36), H(0.78, 0.46), H(0.25, 0.5)]), palette.hair, hz + 0.014, flat);
   return parts;
 }
