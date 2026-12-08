@@ -1,11 +1,12 @@
 import { memo, useId } from 'react';
 import Svg, { Circle, ClipPath, Defs, Ellipse, G, Line, Path, Text as SvgText } from 'react-native-svg';
 
+import { GROUND_Y, groundShadow } from '../skeleton/contact';
 import { solve } from '../skeleton/model';
 import { FIGHTER_COLORS, type Frame, VIEW, arrowPaths, frameParts } from '../skeleton/shapes';
 import { colors } from '../theme';
 
-export const GROUND_Y = 200;
+export { GROUND_Y };
 
 const THUMB_RATIO = 0.62;
 
@@ -50,9 +51,10 @@ function FrameViewBase({ frame, width, compact, children }: Props) {
   return (
     <Svg width={width} height={width * ratio} viewBox={viewBox}>
       <Line x1={0} y1={GROUND_Y} x2={VIEW.width} y2={GROUND_Y} stroke={colors.matLine} strokeWidth={2} />
-      {frame.poses.map((p, i) => (
-        <Ellipse key={`shadow${i}`} cx={p.x} cy={GROUND_Y + 1} rx={34} ry={4} fill="#000000" opacity={0.35} />
-      ))}
+      {frame.poses.map((p, i) => {
+        const s = groundShadow(p);
+        return <Ellipse key={`shadow${i}`} cx={s.cx} cy={GROUND_Y + 1} rx={s.rx} ry={4} fill="#000000" opacity={s.opacity} />;
+      })}
       {clipped.length > 0 && (
         <Defs>
           {clipped.map((p) => (
