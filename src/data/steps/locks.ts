@@ -10,7 +10,7 @@ const armbarFinish = (text: string): StepSpec => ({
     {
       base: 'closedGuard:0',
       move: [-10, 0],
-      reach: { footL: [116, 176], footR: [176, 172], handL: at('handL', 1, -3), handR: at('handL', 1, 3) },
+      reach: { footL: [166, 170], footR: [178, 174], handL: at('handL', 1, -3), handR: at('handL', 1, 3) },
       bend: { footL: -1, footR: -1 },
       layers: { legL: 4, legR: 4 },
     },

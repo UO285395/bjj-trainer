@@ -16,7 +16,7 @@ import {
 } from '../skeleton/model';
 import { POSITIONS, type PositionId } from '../skeleton/poses';
 import { HEAD_R, headCenter, lowestDrawn } from '../skeleton/avatar';
-import { GROUND_Y, fitView, grounded, separateBodies } from '../skeleton/contact';
+import { GROUND_Y, fitView, grounded, overlapCost, separateBodies } from '../skeleton/contact';
 import { type Arrow, type Frame, type Grip, swapFighters } from '../skeleton/shapes';
 
 // Herramientas para describir los pasos de una técnica como variaciones de una
@@ -134,7 +134,10 @@ function settle(poses: Pose[], reaches: Reach[], mods: StepSpec['fighters']) {
       const tryPose = (lean: number, dx: number, dy: number) => {
         poses[i] = translate(rotateBone(start, 'spine', lean), dx, dy);
         applyReaches(poses, reaches, i);
-        const cost = miss(poses, reaches, i) + effort(lean, dx, dy);
+        const other = poses[1 - i];
+        let cost = miss(poses, reaches, i) + effort(lean, dx, dy);
+        // Meterse en el cuerpo del otro también cuesta (solo se mide si puede ganar).
+        if (other && cost < best.cost) cost += overlapCost(poses[i]!, other) * 1.5;
         if (cost < best.cost) best = { cost, pose: poses[i]!, lean, dx, dy };
       };
       for (const lean of LEAN) for (const dx of SHIFT) for (const dy of LIFT) tryPose(lean, dx, dy);
@@ -217,7 +220,10 @@ function finish(poses: Frame['poses'], spec: StepBody): Frame {
   // y las manos y pies vuelven a sus agarres.
   if (separateBodies(poses)) applyReaches(poses, reaches);
   // Rodillas hacia atrás, con los pies donde estaban (los agarres de pie siguen).
-  poses.forEach((p, i) => (poses[i] = grounded(naturalKnees(p))));
+  poses.forEach((p, i) => {
+    const locked = reaches.filter((r) => r.i === i && r.end.startsWith('foot')).map((r) => r.end as 'footL' | 'footR');
+    poses[i] = grounded(naturalKnees(p, locked));
+  });
   const grips: Grip[] = (spec.grips ?? []).map(([fighter, joint, label]) => ({ fighter, joint, label }));
   const arrows: Arrow[] = (spec.arrows ?? []).map((a) => ({
     from: resolve(a.from, poses),

@@ -213,15 +213,20 @@ export function lowestDrawn(pose: Pose): number {
     at(add(j[`hand${side}`], fore, -HAND_R * 0.3), HAND_R);
     at(add(j[`hand${side}`], fore, HAND_R * 0.75), HAND_R);
     at(lerp(j.pelvis, j[`hip${side}`], 0.4), 13);
-    at(j[`knee${side}`], 9.1);
+    at(j[`knee${side}`], 10.8);
+    at(lerp(j[`hip${side}`], j[`knee${side}`], 0.5), 11);
     at(lerp(j[`knee${side}`], j[`foot${side}`], 0.84), 9.1);
     for (const p of footOutline(j[`knee${side}`], j[`foot${side}`], s)) at(p, 0);
   }
   return low;
 }
 
+/** Color del tatami (fondo del visor) y grosor del recorte entre piezas. */
+const MAT_COLOR = '#262A21';
+const CUT_WIDTH = 2.6;
+
 /** Sombra proyectada: desplazamiento hacia abajo a la derecha (luz arriba a la izquierda). */
-const CAST = { x: 1.3, y: 2, opacity: 0.24 };
+const CAST = { x: 1.6, y: 2.4, opacity: 0.34 };
 const shift = (d: string, dx: number, dy: number) =>
   d.replace(/(-?[\d.]+),(-?[\d.]+)/g, (_, x: string, y: string) => `${f(Number(x) + dx)},${f(Number(y) + dy)}`);
 
@@ -248,8 +253,13 @@ export function poseParts(pose: Pose, palette: Palette, fighter: number): Part[]
    * Sombra que la pieza proyecta sobre lo que tiene detrás (su propio cuerpo o
    * el compañero): separa las piezas que se pisan sin necesidad de contorno.
    */
-  const cast = (key: string, d: string, z: number) =>
+  const cast = (key: string, d: string, z: number) => {
+    // Recorte: un borde del color del tatami alrededor de la pieza. Contra el
+    // fondo no se ve; sobre el otro luchador (o sobre el propio cuerpo) separa
+    // las piezas, para que dos cuerpos juntos nunca parezcan uno.
+    put(`${key}H`, d, 'none', z - 0.0007, { stroke: MAT_COLOR, width: CUT_WIDTH });
     put(`${key}C`, shift(d, CAST.x, CAST.y), '#000000', z - 0.0004, { ...flat, opacity: CAST.opacity });
+  };
 
   /** Pieza con su sombra suave en la espalda, recortada a la propia pieza. */
   const shaded = (key: string, S: Sample[], front: (t: V) => V, fr: Width, bk: Width, color: string, z: number, caps: Caps) => {

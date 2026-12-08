@@ -123,7 +123,7 @@ const RAW_POSITIONS = {
         shinL: 40,
         thighR: -48,
         shinR: 45,
-      }),
+      }, { legR: 2.5 }),
       kneelingLeft(202, 155, {
         spine: -104,
         neck: -112,
@@ -181,27 +181,27 @@ const RAW_POSITIONS = {
     caption: 'Control lateral',
     poses: [
       kneelingLeft(
-        216,
-        155,
+        222,
+        146,
         {
-          spine: -168,
-          neck: 165,
-          upperArmL: 110,
-          forearmL: 170,
-          upperArmR: 95,
-          forearmR: 180,
-          thighL: 95,
-          shinL: 0,
-          thighR: 80,
-          shinR: 10,
+          spine: -152,
+          neck: -165,
+          upperArmL: 125,
+          forearmL: 160,
+          upperArmR: 140,
+          forearmR: 185,
+          thighL: 100,
+          shinL: 8,
+          thighR: 88,
+          shinR: 14,
         },
-        { torso: 3, armR: 3.1, legR: 2, legL: 0 },
+        { torso: 3, armL: 3.1, legL: 3.05, legR: 0.6, armR: 0.5 },
       ),
-      supine(196, {
-        thighL: -50,
-        shinL: 50,
-        thighR: -55,
-        shinR: 45,
+      supine(190, {
+        thighL: -40,
+        shinL: 60,
+        thighR: -48,
+        shinR: 52,
         upperArmL: -80,
         forearmL: -30,
         upperArmR: -60,
@@ -247,10 +247,10 @@ const RAW_POSITIONS = {
           forearmL: 20,
           upperArmR: 60,
           forearmR: 10,
-          thighL: 140,
-          shinL: 15,
-          thighR: 120,
-          shinR: 5,
+          thighL: 105,
+          shinL: 182,
+          thighR: 95,
+          shinR: 176,
         },
         { torso: 3, armR: 3.1, armL: 2.5 },
       ),
@@ -339,18 +339,25 @@ const RAW_POSITIONS = {
         thighL: 160,
         shinL: 115,
       }),
-      pose(200, 118, 'R', {
-        spine: -105,
-        neck: -110,
-        upperArmL: 130,
-        forearmL: 70,
-        upperArmR: 120,
-        forearmR: 60,
-        thighL: 95,
-        shinL: 90,
-        thighR: 75,
-        shinR: 100,
-      }),
+      pose(
+        200,
+        118,
+        'R',
+        {
+          spine: -105,
+          neck: -110,
+          upperArmL: 130,
+          forearmL: 70,
+          upperArmR: 120,
+          forearmR: 60,
+          thighL: 95,
+          shinL: 90,
+          thighR: 75,
+          shinR: 100,
+        },
+        // Piernas detrás de las cabezas: la cara de quien entra queda a la vista.
+        { legL: 1.2, legR: 1.1 },
+      ),
     ],
   },
 } satisfies Record<string, Frame>;
@@ -361,7 +368,7 @@ const RAW_POSITIONS = {
  */
 export const POSITIONS = Object.fromEntries(
   Object.entries(RAW_POSITIONS).map(([id, frame]) => {
-    const poses = frame.poses.map(naturalKnees);
+    const poses = frame.poses.map((p) => naturalKnees(p));
     separateBodies(poses);
     return [id, { ...frame, poses: poses as Frame['poses'] }];
   }),

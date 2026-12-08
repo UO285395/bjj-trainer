@@ -35,12 +35,12 @@ function capsules(pose: Pose): Capsule[] {
 
 /** Lo que pueden pisarse dos piezas: el roce de un contacto, sin atravesarse. */
 const ALLOWED: Record<string, number> = {
-  'torso-torso': 7,
+  'torso-torso': 2,
   // La cabeza se dibuja encima de los troncos: puede taparlos sin confundir,
   // solo se evita que quede metida de lleno en el otro cuerpo.
   'torso-head': 16,
   'head-torso': 16,
-  'head-head': -8,
+  'head-head': -14,
 };
 
 /** Puntos más cercanos entre dos segmentos. */
@@ -110,6 +110,31 @@ export function penetration(p0: Pose, p1: Pose): { x: number; y: number; depth: 
     }
   }
   return worst;
+}
+
+/**
+ * Cuánto se meten una en otra dos figuras, con un criterio más estricto que el
+ * de separar (cabeza contra tronco o muslos del otro): sirve para que una
+ * figura no se incline hasta meter la cabeza en el cuerpo del otro al buscar
+ * un agarre.
+ */
+export function overlapCost(p0: Pose, p1: Pose): number {
+  const thighs = (p: Pose): Capsule[] => {
+    const j = solve(p);
+    return (['L', 'R'] as const).map((s) => ({ a: j[`hip${s}`], b: j[`knee${s}`], r: 9, kind: 'torso' as const }));
+  };
+  let total = 0;
+  for (const [a, b] of [
+    [p0, p1],
+    [p1, p0],
+  ] as const) {
+    const head = capsules(a)[1]!;
+    for (const c of [capsules(b)[0]!, ...thighs(b)]) {
+      const [pa, pb] = closest(head.a, head.b, c.a, c.b);
+      total += Math.max(0, head.r + c.r - 4 - Math.hypot(pa.x - pb.x, pa.y - pb.y));
+    }
+  }
+  return total + penetration(p0, p1).depth;
 }
 
 /** Cuánto se hunde la figura en el tatami (0 si no se hunde). */

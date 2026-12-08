@@ -176,25 +176,108 @@ export function lerpPose(a: Pose, b: Pose, t: number): Pose {
   return { ...a, x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, angles };
 }
 
-/**
- * Rodillas que se doblan hacia delante (al revés): se reflejan respecto a la
- * línea cadera-pie, con el pie en el mismo sitio, para que flexionen hacia atrás.
- * Un margen pequeño deja pasar las piernas casi rectas. Los codos no se tocan:
- * de perfil, un brazo con el codo hacia fuera parece doblado al revés y es válido.
- */
-export function naturalKnees(pose: Pose): Pose {
+/** Límites articulares (grados). Cadera: + flexión (muslo hacia el pecho), − extensión. */
+export const JOINT_LIMITS = {
+  hip: [-40, 140] as const,
+  /** Rodilla: + flexión hacia atrás; un poco negativo es la pierna casi recta. */
+  knee: [-6, 160] as const,
+  /** Cuello respecto a la columna: + hacia el pecho. */
+  neck: [-45, 60] as const,
+};
+
+const deg = (r: number) => (r * 180) / Math.PI;
+
+/** Ángulos anatómicos de cadera y rodilla de una pierna, y del cuello. */
+export function jointAngles(pose: Pose): { hipL: number; hipR: number; kneeL: number; kneeR: number; neck: number } {
+  const j = solve(pose);
   const s = pose.far === 'L' ? 1 : -1;
-  const margin = Math.sin(rad(8));
-  const chains: [Bone, Bone][] = [
-    ['thighL', 'shinL'],
-    ['thighR', 'shinR'],
-  ];
+  const ul = Math.hypot(j.neck.x - j.pelvis.x, j.neck.y - j.pelvis.y) || 1;
+  const up = { x: (j.neck.x - j.pelvis.x) / ul, y: (j.neck.y - j.pelvis.y) / ul };
+  const front = { x: -up.y * s, y: up.x * s };
+  const signed = (v: Point, base: Point, toward: Point) =>
+    deg(Math.atan2(v.x * toward.x + v.y * toward.y, v.x * base.x + v.y * base.y));
+  const down = { x: -up.x, y: -up.y };
+  const leg = (side: Side) => {
+    const hip = j[`hip${side}`];
+    const knee = j[`knee${side}`];
+    const foot = j[`foot${side}`];
+    const t = { x: knee.x - hip.x, y: knee.y - hip.y };
+    const tl = Math.hypot(t.x, t.y) || 1;
+    const td = { x: t.x / tl, y: t.y / tl };
+    const back = { x: -td.y * s, y: td.x * s };
+    return {
+      hip: signed(t, down, front),
+      knee: signed({ x: foot.x - knee.x, y: foot.y - knee.y }, td, back),
+    };
+  };
+  const L = leg('L');
+  const R = leg('R');
+  return {
+    hipL: L.hip,
+    hipR: R.hip,
+    kneeL: L.knee,
+    kneeR: R.knee,
+    neck: signed({ x: j.head.x - j.neck.x, y: j.head.y - j.neck.y }, up, front),
+  };
+}
+
+const excess = (v: number, [lo, hi]: readonly [number, number]) => (v < lo ? lo - v : v > hi ? v - hi : 0);
+
+/**
+ * Piernas y cuello dentro de lo que permite el cuerpo. Para cada pierna se
+ * prueban las dos formas de doblar la rodilla con el pie en el mismo sitio y se
+ * queda la que respeta mejor cadera y rodilla. Si ninguna vale y el pie no está
+ * sujeto a un agarre (`locked`), el muslo se gira hasta el límite de la cadera y
+ * la rodilla hasta el suyo (el pie se mueve). El cuello se limita a su rango.
+ */
+export function naturalKnees(pose: Pose, locked: readonly ('footL' | 'footR')[] = []): Pose {
   let out = pose;
-  for (const [upper, lower] of chains) {
-    const bend = Math.sin(rad(normalize(out.angles[lower] - out.angles[upper])));
-    if (s * bend < -margin) {
-      const end = solve(out)[BONES[lower].to];
-      out = solveTwoBone(out, upper, lower, end, currentBend(out, upper, lower) === 1 ? -1 : 1);
+  for (const side of ['L', 'R'] as const) {
+    const upper: Bone = `thigh${side}`;
+    const lower: Bone = `shin${side}`;
+    const cost = (p: Pose) => {
+      const a = jointAngles(p);
+      return excess(a[`hip${side}`], JOINT_LIMITS.hip) * 2 + excess(a[`knee${side}`], JOINT_LIMITS.knee);
+    };
+    const end = solve(out)[`foot${side}`];
+    const footMove = (p: Pose) => {
+      const f = solve(p)[`foot${side}`];
+      return Math.hypot(f.x - end.x, f.y - end.y);
+    };
+    const withAngles = (thigh: number, shin: number): Pose => ({
+      ...out,
+      angles: { ...out.angles, [upper]: normalize(thigh), [lower]: normalize(shin) },
+    });
+    const th = out.angles[upper];
+    const knee = normalize(out.angles[lower] - th);
+    const cands: Pose[] = [out, solveTwoBone(out, upper, lower, end, currentBend(out, upper, lower) === 1 ? -1 : 1)];
+    if (!locked.includes(`foot${side}`)) {
+      // Rodilla doblada hacia el otro lado con el muslo donde está (el pie se mueve).
+      cands.push(withAngles(th, th - knee));
+      // Muslo llevado al límite de la cadera más cercano, con cualquiera de las dos rodillas.
+      const h = jointAngles(out)[`hip${side}`];
+      for (const lim of JOINT_LIMITS.hip) {
+        for (const d of [lim - h, h - lim]) {
+          for (const k of [knee, -knee]) {
+            const q = withAngles(th + d, th + d + k);
+            if (Math.abs(jointAngles(q)[`hip${side}`] - lim) < 1) cands.push(q);
+          }
+        }
+      }
+    }
+    // Lo que más pesa es respetar las articulaciones; después, mover poco el pie.
+    const score = (p: Pose) => cost(p) * 4 + footMove(p) * 0.1;
+    out = cands.reduce((best, c) => (score(c) < score(best) ? c : best));
+  }
+  const n = jointAngles(out).neck;
+  const nt = Math.min(JOINT_LIMITS.neck[1], Math.max(JOINT_LIMITS.neck[0], n));
+  if (nt !== n) {
+    for (const d of [nt - n, n - nt]) {
+      const q = { ...out, angles: { ...out.angles, neck: normalize(out.angles.neck + d) } };
+      if (Math.abs(jointAngles(q).neck - nt) < 1) {
+        out = q;
+        break;
+      }
     }
   }
   return out;
